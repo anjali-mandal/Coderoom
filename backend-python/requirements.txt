@@ -1,5 +1,6 @@
 fastapi
 uvicorn[standard]
+SQLAlchemy>=2.0
 asyncpg
 email-validator
 python-dotenv

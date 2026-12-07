@@ -1,8 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import socketio
-from engineio.middleware import Middleware
-import asyncio
 
 from app.api.routes import auth, execution, projects
 from app.core.config import settings

@@ -1,21 +1,31 @@
+from uuid import UUID
+
+from sqlalchemy import select
+
 from app.core.security import create_access_token, decode_token, hash_password, verify_password
+from app.db.models import User
 from app.db.postgres import get_db, new_id
 
 
 async def register_user(name: str, email: str, password: str) -> dict:
-    pool = get_db()
     normalized_email = email.strip().lower()
-    async with pool.acquire() as connection:
-        existing = await connection.fetchval("SELECT id FROM users WHERE email = $1", normalized_email)
-        if existing:
-            raise ValueError("Email already registered")
-        user_doc = await connection.fetchrow(
-            """INSERT INTO users (id, name, email, password)
-            VALUES ($1, $2, $3, $4) RETURNING id, name, email""",
-            new_id(), name.strip(), normalized_email, hash_password(password)
-        )
+    async with get_db() as session:
+        async with session.begin():
+            existing = await session.scalar(
+                select(User.id).where(User.email == normalized_email)
+            )
+            if existing:
+                raise ValueError("Email already registered")
+            user_doc = User(
+                id=new_id(),
+                name=name.strip(),
+                email=normalized_email,
+                password=hash_password(password),
+            )
+            session.add(user_doc)
+            await session.flush()
 
-    user = {"id": str(user_doc["id"]), "name": user_doc["name"], "email": user_doc["email"]}
+    user = {"id": str(user_doc.id), "name": user_doc.name, "email": user_doc.email}
     token = create_access_token({"userId": user["id"], "email": user["email"]})
 
     return {
@@ -29,16 +39,14 @@ async def register_user(name: str, email: str, password: str) -> dict:
 
 
 async def login_user(email: str, password: str) -> dict:
-    pool = get_db()
-    async with pool.acquire() as connection:
-        user_doc = await connection.fetchrow(
-            "SELECT id, name, email, password FROM users WHERE email = $1",
-            email.strip().lower(),
+    async with get_db() as session:
+        user_doc = await session.scalar(
+            select(User).where(User.email == email.strip().lower())
         )
-    if not user_doc or not verify_password(password, user_doc["password"]):
+    if not user_doc or not verify_password(password, user_doc.password):
         raise ValueError("Invalid email or password")
 
-    user = {"id": str(user_doc["id"]), "name": user_doc["name"], "email": user_doc["email"]}
+    user = {"id": str(user_doc.id), "name": user_doc.name, "email": user_doc.email}
     token = create_access_token({"userId": user["id"], "email": user["email"]})
 
     return {
@@ -59,13 +67,10 @@ def verify_token(token: str) -> dict:
 
 
 async def get_user_by_id(user_id: str) -> dict | None:
-    pool = get_db()
-    async with pool.acquire() as connection:
-        row = await connection.fetchrow(
-            "SELECT id, name, email FROM users WHERE id = $1::uuid", user_id
-        )
+    async with get_db() as session:
+        row = await session.get(User, UUID(user_id))
     if not row:
         return None
-    return {"id": str(row["id"]), "name": row["name"], "email": row["email"]}
+    return {"id": str(row.id), "name": row.name, "email": row.email}
 
 

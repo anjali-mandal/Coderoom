@@ -2,7 +2,9 @@ from uuid import UUID
 from urllib.parse import parse_qs
 
 import socketio
+from sqlalchemy import select
 
+from app.db.models import Message, Project, ProjectMember
 from app.db.postgres import get_db
 from app.services.ai_service import get_review
 from app.services.auth_service import verify_token
@@ -34,14 +36,14 @@ def register_socket_handlers(sio: socketio.AsyncServer) -> None:
         if not project_id or not project_uuid or not user_uuid:
             return False
 
-        pool = get_db()
-        async with pool.acquire() as connection:
-            project_exists = await connection.fetchval(
-                """SELECT EXISTS(
-                    SELECT 1 FROM project_members WHERE project_id = $1 AND user_id = $2
-                )""",
-                project_uuid,
-                user_uuid,
+        async with get_db() as session:
+            project_exists = await session.scalar(
+                select(ProjectMember.project_id)
+                .where(
+                    ProjectMember.project_id == project_uuid,
+                    ProjectMember.user_id == user_uuid,
+                )
+                .limit(1)
             )
         if not project_exists:
             return False
@@ -67,18 +69,20 @@ def register_socket_handlers(sio: socketio.AsyncServer) -> None:
                 await sio.emit("error", "Invalid project id", to=sid)
                 return
 
-            pool = get_db()
-            async with pool.acquire() as connection:
-                rows = await connection.fetch(
-                    """SELECT id, text, user_id, created_at FROM messages
-                    WHERE project_id = $1 ORDER BY created_at ASC LIMIT 1000""",
-                    project_uuid,
-                )
+            async with get_db() as session:
+                rows = (
+                    await session.scalars(
+                        select(Message)
+                        .where(Message.project_id == project_uuid)
+                        .order_by(Message.created_at.asc())
+                        .limit(1000)
+                    )
+                ).all()
             payload = [{
-                "_id": str(row["id"]),
-                "text": row["text"],
-                "user": str(row["user_id"]),
-                "created_at": row["created_at"].isoformat(),
+                "_id": str(row.id),
+                "text": row.text,
+                "user": str(row.user_id),
+                "created_at": row.created_at.isoformat(),
             } for row in rows]
             await sio.emit("chat-history", payload, to=sid)
         except Exception as exc:
@@ -92,9 +96,10 @@ def register_socket_handlers(sio: socketio.AsyncServer) -> None:
             if not project_uuid:
                 await sio.emit("error", "Invalid project id", to=sid)
                 return
-            pool = get_db()
-            async with pool.acquire() as connection:
-                code = await connection.fetchval("SELECT code FROM projects WHERE id = $1", project_uuid)
+            async with get_db() as db_session:
+                code = await db_session.scalar(
+                    select(Project.code).where(Project.id == project_uuid)
+                )
             await sio.emit("project-code", code or "", to=sid)
         except Exception as exc:
             await sio.emit("error", f"Failed to get project code: {exc}", to=sid)
@@ -111,17 +116,18 @@ def register_socket_handlers(sio: socketio.AsyncServer) -> None:
                 return
 
             text = message.strip()
-            pool = get_db()
-            async with pool.acquire() as connection:
-                row = await connection.fetchrow(
-                    """INSERT INTO messages (project_id, user_id, text)
-                    VALUES ($1, $2, $3)
-                    RETURNING id""",
-                    project_uuid, user_uuid, text,
-                )
+            async with get_db() as db_session:
+                async with db_session.begin():
+                    row = Message(
+                        project_id=project_uuid,
+                        user_id=user_uuid,
+                        text=text,
+                    )
+                    db_session.add(row)
+                    await db_session.flush()
             await sio.emit(
                 "chat-message",
-                {"_id": str(row["id"]), "text": text, "userId": str(user_uuid)},
+                {"_id": str(row.id), "text": text, "userId": str(user_uuid)},
                 room=project_id,
             )
         except Exception as exc:
