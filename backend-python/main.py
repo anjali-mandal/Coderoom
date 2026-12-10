@@ -9,9 +9,19 @@ from app.socket.handlers import register_socket_handlers
 
 fastapi_app = FastAPI(title=settings.PROJECT_NAME)
 
+cors_origins = [
+    origin.strip().rstrip("/")
+    for origin in settings.CORS_ORIGINS.split(",")
+    if origin.strip()
+]
+if not cors_origins:
+    cors_origins = ["*"]
+if "https://coderoom-rust.vercel.app" not in cors_origins:
+    cors_origins.append("https://coderoom-rust.vercel.app")
+
 fastapi_app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.CORS_ORIGINS] if settings.CORS_ORIGINS else ["*"],
+    allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"]
