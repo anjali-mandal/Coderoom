@@ -46,11 +46,14 @@ export function AuthProvider({ children }) {
     const register = async (name, email, password) => {
         setLoading(true);
         setError(null);
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 60000);
         try {
             const response = await fetch(`${API_BASE_URL}/auth/register`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, email, password })
+                body: JSON.stringify({ name, email, password }),
+                signal: controller.signal
             });
 
             const data = await response.json();
@@ -65,9 +68,13 @@ export function AuthProvider({ children }) {
             setUser(data.user);
             return data;
         } catch (err) {
-            setError(err.message);
-            throw err;
+            const error = err.name === 'AbortError'
+                ? new Error('Registration timed out. Please check your connection and try again.')
+                : err;
+            setError(error.message);
+            throw error;
         } finally {
+            clearTimeout(timeoutId);
             setLoading(false);
         }
     };
