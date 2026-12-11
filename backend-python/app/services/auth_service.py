@@ -74,3 +74,32 @@ async def get_user_by_id(user_id: str) -> dict | None:
     return {"id": str(row.id), "name": row.name, "email": row.email}
 
 
+async def update_user(user_id: str, name: str, email: str) -> dict:
+    normalized_name = name.strip()
+    normalized_email = email.strip().lower()
+    if not normalized_name:
+        raise ValueError("Name cannot be blank")
+
+    user_uuid = UUID(user_id)
+    async with get_db() as session:
+        async with session.begin():
+            user = await session.get(User, user_uuid)
+            if not user:
+                raise ValueError("User account no longer exists")
+
+            existing_user_id = await session.scalar(
+                select(User.id).where(
+                    User.email == normalized_email,
+                    User.id != user_uuid,
+                )
+            )
+            if existing_user_id:
+                raise ValueError("Email already registered")
+
+            user.name = normalized_name
+            user.email = normalized_email
+            await session.flush()
+
+    return {"id": str(user.id), "name": user.name, "email": user.email}
+
+

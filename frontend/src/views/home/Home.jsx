@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 import './home.css'
@@ -7,14 +7,21 @@ import apiClient from '../../services/apiClient'
 const Home = () => {
 
     const navigate = useNavigate()
-    const { logout, user } = useAuth()
+    const { logout, updateUser, user } = useAuth()
     const [projects, setProjects] = useState([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState('')
+    const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+    const [profileDialogOpen, setProfileDialogOpen] = useState(false)
+    const [profileName, setProfileName] = useState('')
+    const [profileEmail, setProfileEmail] = useState('')
+    const [profileError, setProfileError] = useState('')
+    const [savingProfile, setSavingProfile] = useState(false)
     const [memberEmails, setMemberEmails] = useState({})
     const [memberMessages, setMemberMessages] = useState({})
     const [invitingProject, setInvitingProject] = useState(null)
     const [deletingProject, setDeletingProject] = useState(null)
+    const profileMenuRef = useRef(null)
 
     function navigateToProject(projectId) {
         navigate(`/project/${projectId}`)
@@ -24,6 +31,61 @@ const Home = () => {
         logout()
         navigate('/login')
     }
+
+    function openProfileEditor() {
+        setProfileName(user?.name || '')
+        setProfileEmail(user?.email || '')
+        setProfileError('')
+        setProfileMenuOpen(false)
+        setProfileDialogOpen(true)
+    }
+
+    async function saveProfile(event) {
+        event.preventDefault()
+        setSavingProfile(true)
+        setProfileError('')
+
+        try {
+            const response = await apiClient.put('/auth/me', {
+                name: profileName.trim(),
+                email: profileEmail.trim(),
+            })
+            updateUser(response.data)
+            setProfileDialogOpen(false)
+        } catch (requestError) {
+            const detail = requestError.response?.data?.detail
+            const message = Array.isArray(detail)
+                ? detail.map((item) => item.msg).join(', ')
+                : detail || requestError.message
+            setProfileError(message || 'Unable to update your profile.')
+        } finally {
+            setSavingProfile(false)
+        }
+    }
+
+    useEffect(() => {
+        if (!profileMenuOpen && !profileDialogOpen) return undefined
+
+        function handlePointerDown(event) {
+            if (!profileMenuRef.current?.contains(event.target)) {
+                setProfileMenuOpen(false)
+            }
+        }
+
+        function handleKeyDown(event) {
+            if (event.key === 'Escape') {
+                setProfileMenuOpen(false)
+                setProfileDialogOpen(false)
+            }
+        }
+
+        document.addEventListener('mousedown', handlePointerDown)
+        document.addEventListener('keydown', handleKeyDown)
+        return () => {
+            document.removeEventListener('mousedown', handlePointerDown)
+            document.removeEventListener('keydown', handleKeyDown)
+        }
+    }, [profileMenuOpen, profileDialogOpen])
 
     function updateMemberEmail(projectId, email) {
         setMemberEmails((current) => ({ ...current, [projectId]: email }))
@@ -104,26 +166,105 @@ const Home = () => {
                         <span className="brand-mark">/</span>
                         <span>CodeRoom</span>
                     </div>
-                    <button onClick={handleLogout} className="logout-btn">Logout</button>
+                    <div className="profile-menu-wrap" ref={profileMenuRef}>
+                        <button
+                            type="button"
+                            className="profile-trigger"
+                            onClick={() => setProfileMenuOpen((open) => !open)}
+                            aria-expanded={profileMenuOpen}
+                            aria-haspopup="true"
+                            aria-label="Open profile menu"
+                        >
+                            <span className="profile-avatar">{user?.name?.charAt(0).toUpperCase() || 'U'}</span>
+                        </button>
+                        {profileMenuOpen && (
+                            <div className="profile-menu">
+                                <div className="profile-menu-summary">
+                                    <strong>{user?.name || 'Your profile'}</strong>
+                                    <span>{user?.email || ''}</span>
+                                </div>
+                                <button type="button" onClick={openProfileEditor}>Edit profile</button>
+                                <button type="button" className="profile-logout" onClick={handleLogout}>Logout</button>
+                            </div>
+                        )}
+                    </div>
                 </header>
 
-                <div className="home-intro">
-                    <div>
-                        <p className="eyebrow">YOUR WORKSPACE</p>
-                        <h1>Good to see you, {user?.name || 'there'}.</h1>
-                        <p className="intro-copy">Pick up where you left off or start something new.</p>
+                {profileDialogOpen && (
+                    <div
+                        className="profile-dialog-backdrop"
+                        onMouseDown={(event) => {
+                            if (event.target === event.currentTarget) setProfileDialogOpen(false)
+                        }}
+                    >
+                        <section
+                            className="profile-dialog"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-labelledby="profile-dialog-title"
+                        >
+                            <div className="profile-dialog-heading">
+                                <div>
+                                    <p className="eyebrow">YOUR ACCOUNT</p>
+                                    <h2 id="profile-dialog-title">Edit profile</h2>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="profile-dialog-close"
+                                    onClick={() => setProfileDialogOpen(false)}
+                                    aria-label="Close profile editor"
+                                >
+                                    ×
+                                </button>
+                            </div>
+                            <form className="profile-form" onSubmit={saveProfile}>
+                                <label>
+                                    Name
+                                    <input
+                                        type="text"
+                                        value={profileName}
+                                        onChange={(event) => setProfileName(event.target.value)}
+                                        maxLength={120}
+                                        required
+                                    />
+                                </label>
+                                <label>
+                                    Email
+                                    <input
+                                        type="email"
+                                        value={profileEmail}
+                                        onChange={(event) => setProfileEmail(event.target.value)}
+                                        required
+                                    />
+                                </label>
+                                {profileError && <p className="profile-form-error" role="alert">{profileError}</p>}
+                                <div className="profile-form-actions">
+                                    <button
+                                        type="button"
+                                        className="profile-cancel-btn"
+                                        onClick={() => setProfileDialogOpen(false)}
+                                        disabled={savingProfile}
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button type="submit" className="profile-save-btn" disabled={savingProfile}>
+                                        {savingProfile ? 'Updating...' : 'Update profile'}
+                                    </button>
+                                </div>
+                            </form>
+                        </section>
                     </div>
-                    <button className="new-project-btn" onClick={() => navigate('/create-project')}>
-                        <span>+</span> New project
-                    </button>
+                )}
+
+                <div className="home-intro">
+                    <h1>Good to see you, {user?.name || 'there'}.</h1>
                 </div>
 
                 <div className="projects-heading">
-                    <div>
-                        <p className="eyebrow">COLLECTION</p>
-                        <h2>Your projects</h2>
-                    </div>
-                    <span>{projects.length} total</span>
+                    <h2>Your projects</h2>
+                    <button className="new-project-btn" onClick={() => navigate('/create-project')}>
+                        <span>+</span> New project
+                    </button>
                 </div>
 
                 {loading ? (
